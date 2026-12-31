@@ -14,8 +14,11 @@
 /* [Output] */
 output = "assembly"; // [body,cover,assembly,exploded]
 show_hardware = true;
+show_lcd_pcb = false;
 show_esp32_pcb = false;
 show_rfid_pcb = false;
+show_logic_level_pcb = true;
+show_buzzer_pcb = true;
 exploded_gap = 78;
 
 /* [Enclosure] */
@@ -43,6 +46,21 @@ lcd_standoff_d = 5.5;
 lcd_standoff_height = 6.5;
 lcd_pilot_d = 2.2; // M2.5 self-tapping screw.
 lcd_pilot_depth = 5;
+
+/* [LCD preview] */
+lcd_pcb_width = 80;
+lcd_pcb_thickness = 1.6;
+lcd_pcb_hole_d = 2.5;
+lcd_bezel_width = 72;
+lcd_bezel_height = 25;
+lcd_bezel_depth = 7;
+lcd_window_width = 64.5;
+lcd_window_height = 16;
+lcd_i2c_board_size = [42, 1.6, 19]; // X, Y, Z; approximate backpack dimensions.
+lcd_i2c_board_gap = 2.8;
+lcd_i2c_right_offset = 8; // Toward the right when viewed from the rear.
+lcd_i2c_pitch = 2.54;
+lcd_i2c_pin_length = 6;
 
 /* [ESP32 expansion board] */
 esp32_pcb_width = 82;
@@ -149,6 +167,7 @@ lcd_mount_center_z = lcd_z + lcd_height / 2 + lcd_mount_offset_z;
 esp32_pcb_top_z = lcd_mount_center_z - lcd_pcb_height / 2 - esp32_lcd_gap;
 esp32_pcb_bottom_z = esp32_pcb_top_z - esp32_pcb_height;
 esp32_mount_center_z = esp32_pcb_top_z - esp32_pcb_height / 2;
+esp32_center_x = case_width / 2 - 15; // 15 mm rightward in the rear view.
 esp32_seat_y = wall + esp32_standoff_height;
 esp32_slot_travel = (esp32_slot_length - esp32_slot_width) / 2;
 esp32_channel_top_y = esp32_seat_y - esp32_nut_seat_thickness;
@@ -183,6 +202,7 @@ assert(lcd_x > wall && lcd_z > wall && lcd_top_gap > wall);
 assert(lcd_pilot_d > 0 && lcd_pilot_d < lcd_standoff_d);
 assert(lcd_pilot_depth > 0 && lcd_pilot_depth < lcd_standoff_height);
 assert(lcd_mount_pitch_x + lcd_standoff_d < case_width - 2 * wall);
+assert(lcd_x - wall > lcd_standoff_d);
 assert(abs(lcd_mount_offset_z) + lcd_mount_pitch_z / 2 + lcd_standoff_d / 2
        < min(lcd_z + lcd_height / 2, lcd_top_gap + lcd_height / 2) - wall);
 assert(esp32_slot_width > screw_d && esp32_slot_length >= esp32_slot_width);
@@ -262,21 +282,122 @@ module y_bore(y, diameter, length, facets = $fn) {
     translate([0, y, 0]) rotate([90, 0, 0]) cylinder(d = diameter, h = length, $fn = facets);
 }
 
-module lcd_standoffs() {
+module lcd_style_standoff(x, z) {
     tip_y = wall + lcd_standoff_height;
+    translate([x, 0, z])
+        difference() {
+            y_bore(tip_y, lcd_standoff_d, lcd_standoff_height + eps);
+            y_bore(tip_y + eps, lcd_pilot_d, lcd_pilot_depth + eps);
+        }
+}
+
+module at_lcd_mount_centers() {
     for (dx = [-lcd_mount_pitch_x / 2, lcd_mount_pitch_x / 2],
          dz = [-lcd_mount_pitch_z / 2, lcd_mount_pitch_z / 2])
-        translate([lcd_x + lcd_width / 2 + dx, 0,
-                   lcd_z + lcd_height / 2 + lcd_mount_offset_z + dz])
-            difference() {
-                y_bore(tip_y, lcd_standoff_d, lcd_standoff_height + eps);
-                y_bore(tip_y + eps, lcd_pilot_d, lcd_pilot_depth + eps);
+        translate([case_width / 2 + dx, 0, lcd_mount_center_z + dz]) children();
+}
+
+module lcd_standoffs() {
+    at_lcd_mount_centers() lcd_style_standoff(0, 0);
+}
+
+module top_mount_frame() {
+    translate([case_width * 0.65, (wall + body_depth) / 2, case_height])
+        rotate([180, 0, 0]) children(); // Local +Z points into the box.
+}
+
+module top_single_standoff() {
+    top_mount_frame() rotate([90, 0, 0]) lcd_style_standoff(0, 0);
+}
+
+module buzzer_pcb_preview() {
+    t = 1.6;
+    labels = ["VCC", "I/O", "GND"];
+    top_mount_frame() translate([0, 0, wall + lcd_standoff_height]) {
+        color([0.06, 0.27, 0.71]) difference() {
+            translate([-16, -6.5, 0]) cube([32, 13, t]);
+            hull() for (x = [-1, 1]) translate([x, 0, -eps])
+                cylinder(d = 2.8, h = t + 2 * eps);
+        }
+        translate([0, 0, t]) {
+            color([0.08, 0.08, 0.08]) translate([-9, 0, 0]) difference() {
+                cylinder(d = 12, h = 9); // Approximate passive buzzer envelope.
+                translate([0, 0, 8]) cylinder(d = 2, h = 1 + eps);
             }
+            color("white") translate([2, 4, eps]) linear_extrude(height = eps)
+                text("Buzzer", size = 1.8, halign = "center", valign = "center");
+            color("black") translate([12, -3.81, 0]) cube([2.54, 7.62, 2.5]);
+            for (i = [0:2]) {
+                y = (1 - i) * 2.54;
+                color("gold") translate([13.27 - 0.32, y - 0.32, 2.5]) cube([0.64, 0.64, 5]);
+                color("white") translate([11, y, eps]) linear_extrude(height = eps)
+                    text(labels[i], size = 1.2, halign = "right", valign = "center");
+            }
+        }
+    }
+}
+
+module lcd_pcb_preview() {
+    seat_y = wall + lcd_standoff_height;
+    bezel_y = seat_y - lcd_bezel_depth;
+    bezel_z = lcd_z + lcd_height / 2;
+    board_y = seat_y + lcd_pcb_thickness;
+    backpack_y = board_y + lcd_i2c_board_gap;
+    backpack_face_y = backpack_y + lcd_i2c_board_size[1];
+    header_x = (case_width - lcd_i2c_board_size[0]) / 2 - lcd_i2c_right_offset;
+    pin_size = 0.64;
+    pin_labels = ["GND", "VCC", "SDA", "SCL"];
+
+    color([0.09, 0.37, 0.21]) difference() {
+        translate([(case_width - lcd_pcb_width) / 2, seat_y, lcd_mount_center_z - lcd_pcb_height / 2])
+            cube([lcd_pcb_width, lcd_pcb_thickness, lcd_pcb_height]);
+        at_lcd_mount_centers()
+            y_bore(board_y + eps, lcd_pcb_hole_d, lcd_pcb_thickness + 2 * eps);
+    }
+    color([0.10, 0.11, 0.13]) hull() {
+        corner = 0.6;
+        translate([(case_width - lcd_bezel_width) / 2 + corner, bezel_y, bezel_z - lcd_bezel_height / 2])
+            cube([lcd_bezel_width - 2 * corner, lcd_bezel_depth, lcd_bezel_height]);
+        translate([(case_width - lcd_bezel_width) / 2, bezel_y, bezel_z - lcd_bezel_height / 2 + corner])
+            cube([lcd_bezel_width, lcd_bezel_depth, lcd_bezel_height - 2 * corner]);
+    }
+    color([0.05, 0.22, 0.78])
+        translate([(case_width - lcd_window_width) / 2, bezel_y - eps, bezel_z - lcd_window_height / 2])
+            cube([lcd_window_width, 2 * eps, lcd_window_height]);
+    color([0.78, 0.90, 1])
+        for (line = [["ABSENSI TAAT", 1], ["TAP KARTU", -1]])
+            translate([case_width / 2, bezel_y - eps, bezel_z + line[1] * lcd_window_height / 4])
+                rotate([90, 0, 0])
+                    linear_extrude(height = eps)
+                        text(line[0], size = lcd_window_height / 5, font = "Liberation Mono",
+                             halign = "center", valign = "center");
+
+    color([0.10, 0.10, 0.12])
+        translate([header_x, backpack_y, lcd_mount_center_z - lcd_i2c_board_size[2] / 2])
+            cube(lcd_i2c_board_size);
+    color([0.16, 0.16, 0.18]) {
+        translate([header_x, board_y - eps, lcd_mount_center_z + lcd_i2c_board_size[2] / 2 - lcd_i2c_pitch])
+            cube([16 * lcd_i2c_pitch, lcd_i2c_board_gap + 2 * eps, lcd_i2c_pitch]);
+        translate([header_x, backpack_face_y - eps, lcd_mount_center_z - len(pin_labels) * lcd_i2c_pitch / 2])
+            cube([lcd_i2c_pitch, lcd_i2c_pitch + eps, len(pin_labels) * lcd_i2c_pitch]);
+    }
+    for (i = [0 : len(pin_labels) - 1]) {
+        pin_z = lcd_mount_center_z + ((len(pin_labels) - 1) / 2 - i) * lcd_i2c_pitch;
+        color("gold")
+            translate([header_x - lcd_i2c_pin_length, backpack_face_y + (lcd_i2c_pitch - pin_size) / 2,
+                       pin_z - pin_size / 2])
+                cube([lcd_i2c_pin_length + eps, pin_size, pin_size]);
+        color("white")
+            translate([header_x + 5.5, backpack_face_y + eps, pin_z])
+                rotate([90, 0, 180])
+                    linear_extrude(height = eps)
+                        text(pin_labels[i], size = 1.2, halign = "center", valign = "center");
+    }
 }
 
 module at_esp32_mount_centers() {
     for (side = [-1, 1], row = [-1, 1])
-        translate([(case_width + side * esp32_mount_pitch_x) / 2, 0,
+        translate([esp32_center_x + side * esp32_mount_pitch_x / 2, 0,
                    esp32_mount_center_z + row * esp32_mount_pitch_z / 2])
             scale([side, 1, 1]) children();
 }
@@ -339,13 +460,13 @@ module esp32_pcb_preview() {
     face_y = esp32_seat_y + esp32_pcb_preview_thickness;
     gpio_colors = [[0.95, 0.75, 0.05], [0.78, 0.08, 0.06], [0.08, 0.08, 0.08]];
     color([0.04, 0.04, 0.045]) difference() {
-        translate([(case_width - esp32_pcb_width) / 2, esp32_seat_y, esp32_pcb_bottom_z])
+        translate([esp32_center_x - esp32_pcb_width / 2, esp32_seat_y, esp32_pcb_bottom_z])
             cube([esp32_pcb_width, esp32_pcb_preview_thickness, esp32_pcb_height]);
         at_esp32_mount_centers()
             y_bore(esp32_seat_y + esp32_pcb_preview_thickness + eps, esp32_pcb_hole_d,
                    esp32_pcb_preview_thickness + 2 * eps);
     }
-    translate([case_width / 2, face_y, esp32_pcb_bottom_z]) {
+    translate([esp32_center_x, face_y, esp32_pcb_bottom_z]) {
         for (side = [-1, 1]) {
             gpio_count = side > 0 ? 16 : 19; // Positive X is left in the rear view.
             for (offset = [0.163, 0.213])
@@ -421,6 +542,28 @@ module rfid_pcb_preview() {
     }
 }
 
+module logic_level_pcb_preview() {
+    width = 13.33;
+    height = 16.05;
+    thickness = 1.6;
+    center_y = (wall + body_depth) / 2;
+    center_z = lcd_mount_center_z - 8;
+    label_lines = ["Logic", "Level", "Converter"];
+
+    // Low X is the right inner wall in the rear view; the label faces into the cavity.
+    translate([wall + eps, center_y, center_z]) rotate([0, 0, -90]) {
+        color([0.06, 0.27, 0.71])
+            translate([-width / 2, 0, -height / 2])
+                cube([width, thickness, height]);
+        color("white")
+            for (i = [0 : len(label_lines) - 1])
+                translate([0, thickness + eps, (1 - i) * 2.8])
+                    rotate([90, 0, 180])
+                        linear_extrude(height = eps)
+                            text(label_lines[i], size = 1.8, halign = "center", valign = "center");
+    }
+}
+
 module screw_bosses() {
     r = boss_diameter / 2;
     start = body_depth - boss_length;
@@ -464,6 +607,7 @@ module main_body() {
             }
             screw_bosses();
             lcd_standoffs();
+            top_single_standoff();
             esp32_standoffs();
             rfid_standoffs();
         }
@@ -603,14 +747,20 @@ module assembly_preview(exploded = false) {
         }
     }
     if ($preview && show_hardware) nuts_preview(exploded);
+    if ($preview && show_lcd_pcb) lcd_pcb_preview();
     if ($preview && show_esp32_pcb) esp32_pcb_preview();
     if ($preview && show_rfid_pcb) rfid_pcb_preview();
+    if ($preview && show_logic_level_pcb) logic_level_pcb_preview();
 }
+
+if ($preview && show_buzzer_pcb && output != "cover") buzzer_pcb_preview();
 
 if (output == "body") {
     main_body();
+    if ($preview && show_lcd_pcb) lcd_pcb_preview();
     if ($preview && show_esp32_pcb) esp32_pcb_preview();
     if ($preview && show_rfid_pcb) rfid_pcb_preview();
+    if ($preview && show_logic_level_pcb) logic_level_pcb_preview();
 }
 else if (output == "cover") rear_cover();
 else assembly_preview(exploded = output == "exploded");
