@@ -6,7 +6,8 @@
 // support the plate as needed or evaluate an edge-down orientation with a brim.
 // LCD 1602A and ESP32 expansion board on front standoffs.
 // Slide M3 nuts into the ESP32 side pockets from outside the PCB outline before fitting screws.
-// RFID behind the intact lower front, W5500 near LAN.
+// MFRC522 on blind M2.5 standoffs behind the intact lower front; verify the PCB hole coordinates before printing.
+// W5500 near LAN.
 // Load M3 nuts from the cavity. For service, remove four rear screws and pull the
 // body forward along -Y, leaving the clamped cover on the pole.
 
@@ -14,6 +15,7 @@
 output = "assembly"; // [body,cover,assembly,exploded]
 show_hardware = true;
 show_esp32_pcb = false;
+show_rfid_pcb = false;
 exploded_gap = 78;
 
 /* [Enclosure] */
@@ -58,6 +60,22 @@ esp32_nut_channel_height = 2.8;
 esp32_nut_seat_thickness = 2;
 esp32_pcb_preview_thickness = 1.6;
 esp32_pcb_hole_d = 3;
+
+/* [MFRC522 RFID] */
+rfid_pcb_width = 59.44;
+rfid_pcb_height = 39.89;
+rfid_pcb_thickness = 1.6;
+rfid_pcb_hole_d = 3;
+// Estimated [X, Z] from the lower-left PCB corner with the header at local left.
+rfid_mount_lower_left = [16.9, 1.5];
+rfid_mount_upper_left = [16.4, 37.3];
+rfid_mount_lower_right = [54, 5.9];
+rfid_mount_upper_right = [53.3, 33.6];
+rfid_esp32_gap = 8;
+rfid_standoff_d = 5.5;
+rfid_standoff_height = 4.5;
+rfid_pilot_d = 2.2;
+rfid_pilot_depth = 3.5;
 
 /* [Cover guides] */
 guide_clearance = 0.35; // Per side.
@@ -135,6 +153,18 @@ esp32_seat_y = wall + esp32_standoff_height;
 esp32_slot_travel = (esp32_slot_length - esp32_slot_width) / 2;
 esp32_channel_top_y = esp32_seat_y - esp32_nut_seat_thickness;
 esp32_channel_start_x = -esp32_slot_travel - esp32_nut_channel_width / sqrt(3);
+rfid_mount_points = [rfid_mount_lower_left, rfid_mount_upper_left,
+                     rfid_mount_lower_right, rfid_mount_upper_right];
+rfid_pcb_top_z = esp32_pcb_bottom_z - rfid_esp32_gap;
+rfid_pcb_bottom_z = rfid_pcb_top_z - rfid_pcb_height;
+rfid_seat_y = wall + rfid_standoff_height;
+rfid_header_inset = 2.54;
+rfid_header_pitch = 2.54;
+rfid_header_pin_count = 8;
+rfid_header_pin_size = 0.64;
+rfid_header_base = 2.5;
+rfid_header_pin_exposed = 6;
+rfid_jumper_allowance = 15; // Provisional rearward clearance beyond the pin tips.
 lan_x = case_width - lan_right_offset - lan_width / 2;
 slot_x = case_width / 2;
 bracket_heights = [lower_bracket_z, upper_bracket_z];
@@ -169,6 +199,21 @@ assert(min(esp32_pcb_bottom_z, esp32_mount_center_z - (esp32_mount_pitch_z + esp
 assert(esp32_lcd_gap > 0 && esp32_mount_center_z + (esp32_mount_pitch_z + esp32_standoff_span_z) / 2
        < lcd_mount_center_z - max(lcd_pcb_height, lcd_mount_pitch_z + lcd_standoff_d) / 2);
 assert(esp32_seat_y + esp32_pcb_preview_thickness < body_depth - boss_length);
+assert(rfid_pcb_thickness > 0 && rfid_pilot_d > 0 &&
+       rfid_pilot_d < rfid_pcb_hole_d && rfid_pcb_hole_d < rfid_standoff_d);
+assert(rfid_pilot_depth > 0 && rfid_pilot_depth < rfid_standoff_height);
+assert(rfid_esp32_gap > 0 && rfid_pcb_bottom_z > wall && rfid_pcb_width < case_width - 2 * wall);
+assert(rfid_header_inset >= rfid_header_base / 2 &&
+       (rfid_header_pin_count - 1) * rfid_header_pitch + rfid_header_base < rfid_pcb_height);
+assert(rfid_seat_y + rfid_pcb_thickness + rfid_header_base + rfid_header_pin_exposed +
+       rfid_jumper_allowance < body_depth - guide_depth);
+for (p = rfid_mount_points) {
+    assert(min(p[0], rfid_pcb_width - p[0], p[1], rfid_pcb_height - p[1]) >= rfid_pcb_hole_d / 2);
+    assert(abs(p[0] - rfid_pcb_width / 2) + rfid_standoff_d / 2 < case_width / 2 - wall);
+    assert(rfid_pcb_top_z - p[1] - rfid_standoff_d / 2 > wall &&
+           rfid_pcb_top_z - p[1] + rfid_standoff_d / 2 <
+               min(esp32_pcb_bottom_z, esp32_mount_center_z - (esp32_mount_pitch_z + esp32_standoff_span_z) / 2));
+}
 assert(port_center_y - max(power_diameter, lan_depth) / 2 > wall);
 assert(port_center_y + max(power_diameter, lan_depth) / 2 < body_depth - boss_length);
 assert(power_left_offset - power_diameter / 2 > wall && lan_x + lan_width < case_width - wall);
@@ -270,6 +315,56 @@ module esp32_pcb_preview() {
                          halign = "center", valign = "center");
 }
 
+module rfid_board_frame() {
+    // Turn the reference board 180° in the rear view: the header lands at low X.
+    translate([(case_width - rfid_pcb_width) / 2, rfid_seat_y, rfid_pcb_top_z])
+        rotate([180, 0, 0]) children();
+}
+
+module at_rfid_mount_centers() {
+    for (p = rfid_mount_points)
+        translate([p[0], 0, p[1]]) children();
+}
+
+module rfid_standoffs() {
+    rfid_board_frame() at_rfid_mount_centers()
+        difference() {
+            y_bore(rfid_standoff_height + eps, rfid_standoff_d, rfid_standoff_height + eps);
+            y_bore(rfid_pilot_depth, rfid_pilot_d, rfid_pilot_depth + eps);
+        }
+}
+
+module rfid_pcb_preview() {
+    pin_row_z = (rfid_pcb_height - (rfid_header_pin_count - 1) * rfid_header_pitch) / 2;
+    rfid_board_frame() {
+        color([0.06, 0.27, 0.71]) difference() {
+            translate([0, -rfid_pcb_thickness, 0])
+                cube([rfid_pcb_width, rfid_pcb_thickness, rfid_pcb_height]);
+            // Offset the facets so the nominally tangent hole has no vertex on the PCB edge.
+            at_rfid_mount_centers()
+                rotate([0, 180 / $fn, 0])
+                    y_bore(eps, rfid_pcb_hole_d, rfid_pcb_thickness + 2 * eps);
+        }
+        color([0.08, 0.08, 0.08])
+            translate([rfid_header_inset - rfid_header_base / 2, -rfid_pcb_thickness - rfid_header_base,
+                       pin_row_z - rfid_header_base / 2])
+                cube([rfid_header_base, rfid_header_base + eps,
+                      (rfid_header_pin_count - 1) * rfid_header_pitch + rfid_header_base]);
+        color("gold")
+            for (i = [0 : rfid_header_pin_count - 1])
+                translate([rfid_header_inset - rfid_header_pin_size / 2,
+                           -rfid_pcb_thickness - rfid_header_base - rfid_header_pin_exposed,
+                           pin_row_z + i * rfid_header_pitch - rfid_header_pin_size / 2])
+                    cube([rfid_header_pin_size, rfid_header_pin_exposed + eps, rfid_header_pin_size]);
+        color("white")
+            translate([rfid_pcb_width / 2, -rfid_pcb_thickness - eps, rfid_pcb_height / 2])
+                rotate([90, 0, 0]) rotate([0, 0, 180])
+                    linear_extrude(height = eps)
+                        text("MRFC-522 RFID", size = rfid_pcb_width / 17,
+                             halign = "center", valign = "center");
+    }
+}
+
 module screw_bosses() {
     r = boss_diameter / 2;
     start = body_depth - boss_length;
@@ -314,6 +409,7 @@ module main_body() {
             screw_bosses();
             lcd_standoffs();
             esp32_standoffs();
+            rfid_standoffs();
         }
         lcd_cutout();
         bottom_port_cutouts();
@@ -452,11 +548,13 @@ module assembly_preview(exploded = false) {
     }
     if ($preview && show_hardware) nuts_preview(exploded);
     if ($preview && show_esp32_pcb) esp32_pcb_preview();
+    if ($preview && show_rfid_pcb) rfid_pcb_preview();
 }
 
 if (output == "body") {
     main_body();
     if ($preview && show_esp32_pcb) esp32_pcb_preview();
+    if ($preview && show_rfid_pcb) rfid_pcb_preview();
 }
 else if (output == "cover") rear_cover();
 else assembly_preview(exploded = output == "exploded");
