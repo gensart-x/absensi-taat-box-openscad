@@ -92,4 +92,4 @@ el('focus').disabled = !groups.size;
 el('focus').onchange = selectComponent;
 el('reset').onclick = () => { el('focus').value = ''; selectComponent(); };
 selectComponent();
-el('status').textContent = missing.length ? `Tidak dapat memuat: ${missing.join(', ')}. Periksa berkas di folder models dan buka halaman melalui server HTTP.` : `${groups.size} komponen siap diperiksa. Pilih komponen untuk melihatnya secara terpisah.`;
+el('status').textContent = missing.length ? `Tidak dapat memuat: ${missing.join(', ')}. Periksa berkas di folder models dan buka halaman melalui server HTTP.` : '';
