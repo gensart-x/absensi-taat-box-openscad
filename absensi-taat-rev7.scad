@@ -4,7 +4,8 @@
 // Print body front-down; inspect the nut pockets and bridge spans in the slicer.
 // The inward guide lips offset the cover from the bed in inner-face-down orientation;
 // support the plate as needed or evaluate an edge-down orientation with a brim.
-// LCD top, RFID behind the intact lower front, W5500 near LAN. No guessed PCB mounts.
+// LCD 1602A (80 x 36) on front standoffs; no mounts for unmeasured PCBs.
+// RFID behind the intact lower front, W5500 near LAN.
 // Load M3 nuts from the cavity. For service, remove four rear screws and pull the
 // body forward along -Y, leaving the clamped cover on the pole.
 
@@ -29,6 +30,15 @@ lan_depth = 18;
 lan_right_offset = 19;
 port_center_y = 27;
 
+/* [LCD standoffs] */
+lcd_mount_pitch_x = 75;
+lcd_mount_pitch_z = 31;
+lcd_mount_offset_z = 0.7;
+lcd_standoff_d = 5.5;
+lcd_standoff_height = 6.5;
+lcd_pilot_d = 2.2; // M2.5 self-tapping screw.
+lcd_pilot_depth = 5;
+
 /* [Cover guides] */
 guide_clearance = 0.35; // Per side.
 guide_depth = 3;
@@ -41,6 +51,7 @@ screw_edge_offset = 8;
 screw_clearance_d = 3.3;
 boss_diameter = 12;
 boss_length = 18;
+boss_corner_embed = 1.5; // Gusset overlap into both adjacent walls.
 nut_slot_af = 5.8;
 nut_slot_depth = 2.8;
 nut_rear_web = 2.4;
@@ -111,6 +122,11 @@ nut_color = [0.79, 0.64, 0.41];
 assert(output == "body" || output == "cover" || output == "assembly" || output == "exploded");
 assert(wall > 0 && cover_thickness > eps && body_depth > wall + boss_length);
 assert(lcd_x > wall && lcd_z > wall && lcd_top_gap > wall);
+assert(lcd_pilot_d > 0 && lcd_pilot_d < lcd_standoff_d);
+assert(lcd_pilot_depth > 0 && lcd_pilot_depth < lcd_standoff_height);
+assert(lcd_mount_pitch_x + lcd_standoff_d < case_width - 2 * wall);
+assert(abs(lcd_mount_offset_z) + lcd_mount_pitch_z / 2 + lcd_standoff_d / 2
+       < min(lcd_z + lcd_height / 2, lcd_top_gap + lcd_height / 2) - wall);
 assert(port_center_y - max(power_diameter, lan_depth) / 2 > wall);
 assert(port_center_y + max(power_diameter, lan_depth) / 2 < body_depth - boss_length);
 assert(power_left_offset - power_diameter / 2 > wall && lan_x + lan_width < case_width - wall);
@@ -159,17 +175,38 @@ module y_bore(y, diameter, length, facets = $fn) {
     translate([0, y, 0]) rotate([90, 0, 0]) cylinder(d = diameter, h = length, $fn = facets);
 }
 
+module lcd_standoffs() {
+    tip_y = wall + lcd_standoff_height;
+    for (dx = [-lcd_mount_pitch_x / 2, lcd_mount_pitch_x / 2],
+         dz = [-lcd_mount_pitch_z / 2, lcd_mount_pitch_z / 2])
+        translate([lcd_x + lcd_width / 2 + dx, 0,
+                   lcd_z + lcd_height / 2 + lcd_mount_offset_z + dz])
+            difference() {
+                y_bore(tip_y, lcd_standoff_d, lcd_standoff_height + eps);
+                y_bore(tip_y + eps, lcd_pilot_d, lcd_pilot_depth + eps);
+            }
+}
+
 module screw_bosses() {
     r = boss_diameter / 2;
     start = body_depth - boss_length;
     wall_inner_x = wall - screw_edge_offset;
     ramp_end = start + r - wall_inner_x;
+    embed = wall_inner_x - boss_corner_embed;
+    assert(boss_corner_embed > eps && boss_corner_embed <= wall);
     at_screw_centers()
         intersection() {
-            y_bore(body_depth, boss_diameter, boss_length);
-            translate([0, 0, -r - eps]) linear_extrude(height = boss_diameter + 2 * eps)
-                polygon([[-r-eps, start], [wall_inner_x, start], [r+eps, ramp_end+eps],
-                         [r+eps, body_depth+eps], [-r-eps, body_depth+eps]]);
+            // Fill the corner behind the boss without widening its nut-entry side.
+            hull() {
+                y_bore(body_depth, boss_diameter, boss_length);
+                translate([embed, start, embed])
+                    cube([boss_corner_embed, boss_length, boss_corner_embed]);
+            }
+            translate([0, 0, min(embed, -r) - eps])
+                linear_extrude(height = r - min(embed, -r) + 2 * eps)
+                    polygon([[min(embed,-r)-eps, start], [wall_inner_x, start],
+                             [r+eps, ramp_end+eps], [r+eps, body_depth+eps],
+                             [min(embed,-r)-eps, body_depth+eps]]);
         }
 }
 
@@ -192,6 +229,7 @@ module main_body() {
                     cube([case_width - 2 * wall, body_depth - wall + eps, case_height - 2 * wall]);
             }
             screw_bosses();
+            lcd_standoffs();
         }
         lcd_cutout();
         bottom_port_cutouts();
