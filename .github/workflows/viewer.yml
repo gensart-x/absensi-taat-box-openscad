@@ -1,0 +1,73 @@
+name: Build STL and publish viewer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install OpenSCAD and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openscad fonts-liberation fonts-dejavu-core
+      - name: Render printable STL and viewer assets
+        run: node scripts/build-models.mjs
+      - name: Validate viewer files
+        run: |
+          test -s web/index.html
+          node --check web/viewer.js
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const boards = JSON.parse(readFileSync('web/models/manifest.json', 'utf8'));
+          for (const id of ['lcd','esp32','rfid','logic','buzzer']) {
+            const board = boards.find(b => b.id === id);
+            if (!board?.parts?.length) throw Error(`Missing PCB: ${id}`);
+            for (const part of board.parts) {
+              if (!part.color || !readFileSync(`web/models/${part.file}`).length) throw Error(`Invalid part: ${part.file}`);
+            }
+          }
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enclosure-stl
+          path: |
+            web/models/body.stl
+            web/models/cover.stl
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: web
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Publish viewer
+        id: deployment
+        uses: actions/deploy-pages@v4
