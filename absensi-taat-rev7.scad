@@ -4,7 +4,8 @@
 // Print body front-down; inspect the nut pockets and bridge spans in the slicer.
 // The inward guide lips offset the cover from the bed in inner-face-down orientation;
 // support the plate as needed or evaluate an edge-down orientation with a brim.
-// LCD 1602A (80 x 36) on front standoffs; no mounts for unmeasured PCBs.
+// LCD 1602A and ESP32 expansion board on front standoffs.
+// Slide M3 nuts into the ESP32 side pockets from outside the PCB outline before fitting screws.
 // RFID behind the intact lower front, W5500 near LAN.
 // Load M3 nuts from the cavity. For service, remove four rear screws and pull the
 // body forward along -Y, leaving the clamped cover on the pole.
@@ -12,6 +13,7 @@
 /* [Output] */
 output = "assembly"; // [body,cover,assembly,exploded]
 show_hardware = true;
+show_esp32_pcb = false;
 exploded_gap = 78;
 
 /* [Enclosure] */
@@ -31,6 +33,7 @@ lan_right_offset = 19;
 port_center_y = 27;
 
 /* [LCD standoffs] */
+lcd_pcb_height = 36;
 lcd_mount_pitch_x = 75;
 lcd_mount_pitch_z = 31;
 lcd_mount_offset_z = 0.7;
@@ -38,6 +41,23 @@ lcd_standoff_d = 5.5;
 lcd_standoff_height = 6.5;
 lcd_pilot_d = 2.2; // M2.5 self-tapping screw.
 lcd_pilot_depth = 5;
+
+/* [ESP32 expansion board] */
+esp32_pcb_width = 82;
+esp32_pcb_height = 82;
+esp32_mount_pitch_x = 76;
+esp32_mount_pitch_z = 76.5;
+esp32_lcd_gap = 10;
+esp32_standoff_height = 7;
+esp32_slot_width = 3.4;
+esp32_slot_length = 5;
+esp32_standoff_width = 12;
+esp32_standoff_span_z = 10;
+esp32_nut_channel_width = 5.8; // M3 flats, oriented to prevent rotation.
+esp32_nut_channel_height = 2.8;
+esp32_nut_seat_thickness = 2;
+esp32_pcb_preview_thickness = 1.6;
+esp32_pcb_hole_d = 3;
 
 /* [Cover guides] */
 guide_clearance = 0.35; // Per side.
@@ -107,6 +127,14 @@ support_z0 = channel_height / 2 + support_band_gap;
 support_z1 = support_z0 + support_ramp_run;
 lcd_x = (case_width - lcd_width) / 2;
 lcd_z = case_height - lcd_top_gap - lcd_height;
+lcd_mount_center_z = lcd_z + lcd_height / 2 + lcd_mount_offset_z;
+esp32_pcb_top_z = lcd_mount_center_z - lcd_pcb_height / 2 - esp32_lcd_gap;
+esp32_pcb_bottom_z = esp32_pcb_top_z - esp32_pcb_height;
+esp32_mount_center_z = esp32_pcb_top_z - esp32_pcb_height / 2;
+esp32_seat_y = wall + esp32_standoff_height;
+esp32_slot_travel = (esp32_slot_length - esp32_slot_width) / 2;
+esp32_channel_top_y = esp32_seat_y - esp32_nut_seat_thickness;
+esp32_channel_start_x = -esp32_slot_travel - esp32_nut_channel_width / sqrt(3);
 lan_x = case_width - lan_right_offset - lan_width / 2;
 slot_x = case_width / 2;
 bracket_heights = [lower_bracket_z, upper_bracket_z];
@@ -127,6 +155,20 @@ assert(lcd_pilot_depth > 0 && lcd_pilot_depth < lcd_standoff_height);
 assert(lcd_mount_pitch_x + lcd_standoff_d < case_width - 2 * wall);
 assert(abs(lcd_mount_offset_z) + lcd_mount_pitch_z / 2 + lcd_standoff_d / 2
        < min(lcd_z + lcd_height / 2, lcd_top_gap + lcd_height / 2) - wall);
+assert(esp32_slot_width > screw_d && esp32_slot_length >= esp32_slot_width);
+assert(esp32_mount_pitch_x + esp32_pcb_hole_d <= esp32_pcb_width &&
+       esp32_mount_pitch_z + esp32_pcb_hole_d <= esp32_pcb_height);
+assert(esp32_nut_channel_width > nut_af && esp32_nut_channel_width < 2 * nut_af / sqrt(3));
+assert(esp32_nut_channel_height > nut_height && esp32_nut_seat_thickness > eps);
+assert(esp32_channel_top_y - esp32_nut_channel_height > wall);
+assert(esp32_standoff_width / 2 > -esp32_channel_start_x &&
+       esp32_standoff_span_z > esp32_nut_channel_width);
+assert(esp32_mount_pitch_x + esp32_standoff_width < case_width - 2 * wall &&
+       esp32_pcb_width + 2 * esp32_slot_travel < case_width - 2 * wall);
+assert(min(esp32_pcb_bottom_z, esp32_mount_center_z - (esp32_mount_pitch_z + esp32_standoff_span_z) / 2) > wall);
+assert(esp32_lcd_gap > 0 && esp32_mount_center_z + (esp32_mount_pitch_z + esp32_standoff_span_z) / 2
+       < lcd_mount_center_z - max(lcd_pcb_height, lcd_mount_pitch_z + lcd_standoff_d) / 2);
+assert(esp32_seat_y + esp32_pcb_preview_thickness < body_depth - boss_length);
 assert(port_center_y - max(power_diameter, lan_depth) / 2 > wall);
 assert(port_center_y + max(power_diameter, lan_depth) / 2 < body_depth - boss_length);
 assert(power_left_offset - power_diameter / 2 > wall && lan_x + lan_width < case_width - wall);
@@ -187,6 +229,47 @@ module lcd_standoffs() {
             }
 }
 
+module at_esp32_mount_centers() {
+    for (side = [-1, 1], row = [-1, 1])
+        translate([(case_width + side * esp32_mount_pitch_x) / 2, 0,
+                   esp32_mount_center_z + row * esp32_mount_pitch_z / 2])
+            scale([side, 1, 1]) children();
+}
+
+module esp32_standoffs() {
+    at_esp32_mount_centers()
+        difference() {
+            translate([-esp32_standoff_width / 2, wall - eps, -esp32_standoff_span_z / 2])
+                cube([esp32_standoff_width, esp32_standoff_height + eps, esp32_standoff_span_z]);
+            hull()
+                for (x = [-esp32_slot_travel, esp32_slot_travel])
+                    translate([x, 0, 0])
+                        y_bore(esp32_seat_y + eps, esp32_slot_width,
+                               esp32_nut_seat_thickness + esp32_nut_channel_height + eps);
+            translate([esp32_channel_start_x, esp32_channel_top_y - esp32_nut_channel_height,
+                       -esp32_nut_channel_width / 2])
+                cube([esp32_standoff_width / 2 - esp32_channel_start_x + eps,
+                      esp32_nut_channel_height, esp32_nut_channel_width]);
+        }
+}
+
+module esp32_pcb_preview() {
+    color([0.12, 0.43, 0.28]) difference() {
+        translate([(case_width - esp32_pcb_width) / 2, esp32_seat_y, esp32_pcb_bottom_z])
+            cube([esp32_pcb_width, esp32_pcb_preview_thickness, esp32_pcb_height]);
+        at_esp32_mount_centers()
+            y_bore(esp32_seat_y + esp32_pcb_preview_thickness + eps, esp32_pcb_hole_d,
+                   esp32_pcb_preview_thickness + 2 * eps);
+    }
+    color("white")
+        translate([case_width / 2, esp32_seat_y + esp32_pcb_preview_thickness + eps,
+                   esp32_pcb_bottom_z + esp32_pcb_height / 2])
+            rotate([90, 0, 180])
+                linear_extrude(height = eps)
+                    text("ESP32 S3 + Expansion Board", size = esp32_pcb_width / 22,
+                         halign = "center", valign = "center");
+}
+
 module screw_bosses() {
     r = boss_diameter / 2;
     start = body_depth - boss_length;
@@ -230,6 +313,7 @@ module main_body() {
             }
             screw_bosses();
             lcd_standoffs();
+            esp32_standoffs();
         }
         lcd_cutout();
         bottom_port_cutouts();
@@ -367,8 +451,12 @@ module assembly_preview(exploded = false) {
         }
     }
     if ($preview && show_hardware) nuts_preview(exploded);
+    if ($preview && show_esp32_pcb) esp32_pcb_preview();
 }
 
-if (output == "body") main_body();
+if (output == "body") {
+    main_body();
+    if ($preview && show_esp32_pcb) esp32_pcb_preview();
+}
 else if (output == "cover") rear_cover();
 else assembly_preview(exploded = output == "exploded");
