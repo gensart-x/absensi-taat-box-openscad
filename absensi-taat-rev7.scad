@@ -298,21 +298,77 @@ module esp32_standoffs() {
         }
 }
 
+module esp32_header_preview(pitch, count, base_height, pin_height = 0, base_color = [0.08, 0.08, 0.08]) {
+    pin_size = 0.64;
+    row_start = -pitch * count / 2;
+    color(base_color) difference() {
+        translate([-pitch / 2, -eps, row_start])
+            cube([pitch, base_height + eps, pitch * count]);
+        if (pin_height == 0)
+            for (i = [0 : count - 1])
+                translate([-0.55, base_height / 2, row_start + (i + 0.5) * pitch - 0.55])
+                    cube([1.1, base_height / 2 + eps, 1.1]);
+    }
+    if (pin_height > 0)
+        color("gold")
+            for (i = [0 : count - 1])
+                translate([-pin_size / 2, base_height - eps, row_start + (i + 0.5) * pitch - pin_size / 2])
+                    cube([pin_size, pin_height + eps, pin_size]);
+}
+
+module esp32_dc_jack_preview() {
+    jack_size = [9, 11, 14];
+    bore_depth = 8;
+    color([0.08, 0.08, 0.08]) difference() {
+        translate([-jack_size[0] / 2, -eps, 0])
+            cube([jack_size[0], jack_size[1] + eps, jack_size[2]]);
+        translate([0, jack_size[1] / 2, -eps])
+            cylinder(d = 6, h = bore_depth + eps);
+    }
+    color(fastener_color)
+        translate([0, jack_size[1] / 2, 1.5])
+            cylinder(d = 2.1, h = bore_depth - 1.5 + eps);
+}
+
 module esp32_pcb_preview() {
-    color([0.12, 0.43, 0.28]) difference() {
+    // Connector sizes and spacing are visual estimates from the reference photo.
+    pitch = 2.54;
+    row_count = 22;
+    main_row_z = esp32_pcb_height * 0.63;
+    gpio_top_z = esp32_pcb_height * 0.895;
+    face_y = esp32_seat_y + esp32_pcb_preview_thickness;
+    gpio_colors = [[0.95, 0.75, 0.05], [0.78, 0.08, 0.06], [0.08, 0.08, 0.08]];
+    color([0.04, 0.04, 0.045]) difference() {
         translate([(case_width - esp32_pcb_width) / 2, esp32_seat_y, esp32_pcb_bottom_z])
             cube([esp32_pcb_width, esp32_pcb_preview_thickness, esp32_pcb_height]);
         at_esp32_mount_centers()
             y_bore(esp32_seat_y + esp32_pcb_preview_thickness + eps, esp32_pcb_hole_d,
                    esp32_pcb_preview_thickness + 2 * eps);
     }
-    color("white")
-        translate([case_width / 2, esp32_seat_y + esp32_pcb_preview_thickness + eps,
-                   esp32_pcb_bottom_z + esp32_pcb_height / 2])
-            rotate([90, 0, 180])
-                linear_extrude(height = eps)
-                    text("ESP32 S3 + Expansion Board", size = esp32_pcb_width / 22,
-                         halign = "center", valign = "center");
+    translate([case_width / 2, face_y, esp32_pcb_bottom_z]) {
+        for (side = [-1, 1]) {
+            gpio_count = side > 0 ? 16 : 19; // Positive X is left in the rear view.
+            for (offset = [0.163, 0.213])
+                translate([side * esp32_pcb_width * offset, 0, main_row_z])
+                    esp32_header_preview(pitch, row_count, 8.5);
+            translate([side * esp32_pcb_width * 0.252, 0, main_row_z])
+                esp32_header_preview(pitch, row_count, 2.5, 6, gpio_colors[0]);
+            for (row = [0 : len(gpio_colors) - 1])
+                translate([side * (esp32_pcb_width * 0.363 + row * pitch), 0,
+                           gpio_top_z - (gpio_count - 1) * pitch / 2])
+                    esp32_header_preview(pitch, gpio_count, 2.5, 6, gpio_colors[row]);
+        }
+        translate([-esp32_pcb_width * 0.355, 0, -1.5]) esp32_dc_jack_preview();
+        for (z_ratio = [0.125, 0.28], row = [0, 1])
+            translate([esp32_pcb_width * 0.377 + row * pitch, 0, esp32_pcb_height * z_ratio])
+                esp32_header_preview(pitch, 4, 2.5, 6, gpio_colors[row + 1]);
+        color("white")
+            translate([0, eps, esp32_pcb_height * 0.21])
+                rotate([90, 0, 180])
+                    linear_extrude(height = eps)
+                        text("ESP32 S3 + Expansion Board", size = esp32_pcb_width / 32,
+                             halign = "center", valign = "center");
+    }
 }
 
 module rfid_board_frame() {
