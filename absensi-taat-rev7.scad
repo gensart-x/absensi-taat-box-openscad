@@ -17,6 +17,7 @@ show_hardware = true;
 show_lcd_pcb = false;
 show_esp32_pcb = false;
 show_rfid_pcb = false;
+show_w5500_pcb = true; // Show Ethernet W5500 PCB in preview.
 show_logic_level_pcb = true;
 show_buzzer_pcb = true;
 exploded_gap = 78;
@@ -26,15 +27,19 @@ case_width = 150;
 case_height = 210;
 case_depth = 70;
 wall = 3;
+case_radius = 5; // [0:0.5:5]
 cover_thickness = 4;
 lcd_width = 72.5;
 lcd_height = 27;
 lcd_top_gap = 15;
 power_diameter = 12;
 power_left_offset = 19;
-lan_width = 22;
-lan_depth = 18;
-lan_right_offset = 19;
+// HanRun HR911105A shell: width, height, insertion depth (LCSC C12074 drawing).
+rj45_shell = [15.75, 13.50, 21.20];
+lan_clearance = 1; // Gap per side of metal shell, mm.
+lan_width = rj45_shell[0] + 2*lan_clearance;
+lan_depth = rj45_shell[1] + 2*lan_clearance;
+lan_right_offset = 19; // Right wall to jack centerline.
 port_center_y = 27;
 
 /* [LCD standoffs] */
@@ -94,6 +99,11 @@ rfid_standoff_d = 5.5;
 rfid_standoff_height = 4.5;
 rfid_pilot_d = 2.2;
 rfid_pilot_depth = 3.5;
+
+/* [W5500 Ethernet] */
+w5500_pitch = 23; // Estimated center spacing; verify on actual board.
+w5500_end_offset = 3; // Hole center from PCB edge at RJ45 end.
+w5500_pcb_thickness = 1.6;
 
 /* [Cover guides] */
 guide_clearance = 0.35; // Per side.
@@ -511,6 +521,42 @@ module rfid_standoffs() {
         }
 }
 
+// Board underside at local Y=0; RJ45 mating face at the bottom opening.
+module w5500_frame() {
+    translate([lan_x + lan_width/2, port_center_y - rj45_shell[1]/2 - w5500_pcb_thickness, wall+1]) children();
+}
+module w5500_holes() {
+    for (side=[-1,1]) translate([side*w5500_pitch/2,0,w5500_end_offset]) children();
+}
+module w5500_standoffs() {
+    height = port_center_y - rj45_shell[1]/2 - w5500_pcb_thickness - wall;
+    w5500_frame() w5500_holes() difference() {
+        y_bore(0, rfid_standoff_d, height+eps);
+        y_bore(eps, rfid_pilot_d, rfid_pilot_depth+eps);
+    }
+}
+module w5500_pcb_preview() {
+    t = w5500_pcb_thickness;
+    w5500_frame() {
+        color("royalblue") difference() {
+            translate([-14,0,0]) cube([28,t,55]);
+            w5500_holes() y_bore(t+eps, rfid_pcb_hole_d, t+2*eps);
+        }
+        // Component-side view: +X is left, +Z is up.
+        color("white") translate([0,t,28]) rotate([90,0,180])
+            linear_extrude(0.15) text("Ethernet W5500", size=2.2, halign="center");
+        // 2 x 5 header, 2.54 mm pitch, at the upper left.
+        color("black") translate([0,t,48]) cube([5*2.54,2.5,2*2.54]);
+        color("gold") for (col=[0:4], row=[0:1])
+            translate([(col+0.5)*2.54-0.32,t+2.5,48+(row+0.5)*2.54-0.32])
+                cube([0.64,6,0.64]);
+        color("silver") difference() {
+            translate([-rj45_shell[0]/2,t,-wall-1]) cube(rj45_shell);
+            translate([-6,t+2,-wall-1-eps]) cube([12,10,12]);
+        }
+    }
+}
+
 module rfid_pcb_preview() {
     pin_row_z = (rfid_pcb_height - (rfid_header_pin_count - 1) * rfid_header_pitch) / 2;
     rfid_board_frame() {
@@ -597,19 +643,36 @@ module nut_trap() {
                  [nut_rib_x,h-nut_retention], [nut_rib_x-nut_rib_run,h], [0,h]]);
 }
 
+// Round the assembled envelope before splitting it at the cover seam.
+module rounded_block(size, r) {
+    if (r <= 0) cube(size);
+    else translate([r,r,r]) minkowski() {
+        cube(size - [2*r,2*r,2*r]);
+        sphere(r=r, $fn=48);
+    }
+}
+
+module case_slice(y0, y1) {
+    intersection() {
+        rounded_block([case_width, case_depth, case_height], case_radius);
+        translate([0,y0,0]) cube([case_width,y1-y0,case_height]);
+    }
+}
+
 module main_body() {
     difference() {
         union() {
             difference() {
-                cube([case_width, body_depth, case_height]);
+                case_slice(0, body_depth);
                 translate([wall, wall, wall])
-                    cube([case_width - 2 * wall, body_depth - wall + eps, case_height - 2 * wall]);
+                    rounded_block([case_width - 2*wall, body_depth-wall+case_radius+eps, case_height - 2*wall], max(0, case_radius-wall));
             }
             screw_bosses();
             lcd_standoffs();
             top_single_standoff();
             esp32_standoffs();
             rfid_standoffs();
+            w5500_standoffs();
         }
         lcd_cutout();
         bottom_port_cutouts();
@@ -689,7 +752,7 @@ module pole_side_supports() {
 module rear_cover() {
     difference() {
         union() {
-            translate([0, body_depth, 0]) cube([case_width, cover_thickness, case_height]);
+            case_slice(body_depth, case_depth);
             cover_guides();
             for (z = bracket_heights) translate([slot_x, case_depth, z]) {
                 for (side = [-1, 1])
@@ -753,6 +816,7 @@ module assembly_preview(exploded = false) {
     if ($preview && show_logic_level_pcb) logic_level_pcb_preview();
 }
 
+if ($preview && show_w5500_pcb && output != "cover") w5500_pcb_preview();
 if ($preview && show_buzzer_pcb && output != "cover") buzzer_pcb_preview();
 
 if (output == "body") {
